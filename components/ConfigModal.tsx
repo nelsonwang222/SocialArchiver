@@ -13,13 +13,13 @@ const GAS_CODE = `function doPost(e) {
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
     var data = JSON.parse(e.postData.contents);
 
-    // Columns: Time, Platform, User, Link, Content, Keywords
+    // Columns: Time, Platform, User, Content, Link, Keywords
     sheet.appendRow([
       new Date(),
       data.platform,
       data.user || "",
-      data.originalLink,
       data.content,
+      data.originalLink,
       (data.keywords || []).join(", ")
     ]);
 
