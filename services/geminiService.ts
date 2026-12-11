@@ -165,6 +165,47 @@ const buildTweetSearchPrompt = (url: string): string => {
 };
 
 
+const PLATFORMS: [RegExp, string][] = [
+  [/(^|\.)threads\.(com|net)$/, "Threads"],
+  [/(^|\.)(facebook\.com|fb\.com|fb\.watch)$/, "Facebook"],
+  [/(^|\.)instagram\.com$/, "Instagram"],
+  [/(^|\.)linkedin\.com$/, "LinkedIn"],
+  [/(^|\.)(x|twitter)\.com$/, "X (formerly Twitter)"],
+  [/(^|\.)tiktok\.com$/, "TikTok"],
+  [/(^|\.)(youtube\.com|youtu\.be)$/, "YouTube"],
+  [/(^|\.)reddit\.com$/, "Reddit"],
+  [/(^|\.)bsky\.app$/, "Bluesky"],
+];
+
+const platformFromUrl = (url: string): string => {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return PLATFORMS.find(([re]) => re.test(host))?.[1] ?? "Unknown";
+  } catch {
+    return "Unknown";
+  }
+};
+
+// Mark results the user should fill in or check by hand, so the UI can prompt them.
+const finalize = (post: AnalyzedPost): AnalyzedPost => {
+  const content = post.content.trim();
+  const platform = !post.platform || post.platform === "Unknown" ? platformFromUrl(post.originalLink) : post.platform;
+  if (!content || /^(content unavailable|could not extract content)\.?$/i.test(content)) {
+    return { ...post, platform, content: "", contentStatus: "unavailable" };
+  }
+  if (/(\.\.\.|…)$/.test(content)) {
+    return { ...post, platform, content, contentStatus: "partial" };
+  }
+  return { ...post, platform, content, contentStatus: "ok" };
+};
+
+/** Suggest keywords for text the user pasted in by hand. */
+export const suggestKeywords = async (text: string): Promise<string[]> => {
+  const apiKey = process.env.API_KEY;
+  if (!apiKey) throw new Error("Gemini API Key is missing.");
+  return extractKeywords(new GoogleGenAI({ apiKey }), text);
+};
+
 export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
   const apiKey = process.env.API_KEY;
   if (!apiKey) {
@@ -180,6 +221,7 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
       content: tweetText,
       keywords: await extractKeywords(ai, tweetText),
       originalLink: url,
+      contentStatus: "ok",
     };
   }
 
@@ -212,24 +254,24 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
       try {
         const jsonString = jsonMatch[0];
         const data = JSON.parse(jsonString);
-        return {
+        return finalize({
           platform: data.platform || "Unknown",
-          content: data.content || "Could not extract content.",
-          keywords: data.keywords || [],
+          content: String(data.content || ""),
+          keywords: Array.isArray(data.keywords) ? data.keywords.map(String) : [],
           originalLink: url,
-        };
+        });
       } catch (e) {
         console.warn("JSON parse failed despite regex match, falling back to raw text:", e);
       }
     }
 
     // Fallback: Use raw text if JSON extraction fails or regex finds nothing
-    return {
+    return finalize({
       platform: "Unknown",
       content: text, // Return the raw text so user sees what Gemini said
       keywords: [],
       originalLink: url,
-    };
+    });
   } catch (error: any) {
     console.error("Gemini analysis error:", error);
     // Improve error messaging

@@ -3,6 +3,8 @@ export interface AnalyzedPost {
   content: string;
   keywords: string[];
   originalLink: string;
+  /** 'unavailable': no text could be read; 'partial': only a truncated preview was found. */
+  contentStatus?: 'ok' | 'partial' | 'unavailable';
 }
 
 export interface SheetConfig {

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { AnalyzedPost, SaveStatus } from '../types';
-import { Edit2, ExternalLink, Hash, MessageSquare, Monitor, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
+import { ExternalLink, Hash, MessageSquare, Monitor, Loader2, CheckCircle, AlertCircle, ClipboardPaste, Info, Sparkles } from 'lucide-react';
+import { suggestKeywords } from '../services/geminiService';
 
 interface ResultCardProps {
   data: AnalyzedPost;
@@ -12,7 +13,44 @@ interface ResultCardProps {
 }
 
 export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, onDiscard, saveStatus, saveError }) => {
-  
+  const contentRef = useRef<HTMLTextAreaElement>(null);
+  const [pasteHint, setPasteHint] = useState('');
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState('');
+  const hasContent = data.content.trim().length > 0;
+
+  const handlePaste = async () => {
+    setPasteHint('');
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        setPasteHint('Your clipboard is empty. Copy the post text first.');
+        return;
+      }
+      const isPartial = data.contentStatus === 'partial';
+      onUpdate({ ...data, content: text, contentStatus: 'ok' });
+      if (isPartial) setPasteHint('Replaced the preview with your pasted text.');
+    } catch {
+      // Clipboard access can be refused (permissions, older browsers): fall back to manual paste.
+      contentRef.current?.focus();
+      setPasteHint('Long-press (or right-click) in the box and choose Paste.');
+    }
+  };
+
+  const handleSuggest = async () => {
+    setSuggesting(true);
+    setSuggestError('');
+    try {
+      const keywords = await suggestKeywords(data.content);
+      if (keywords.length) onUpdate({ ...data, keywords });
+      else setSuggestError('No keywords suggested. Add them by hand.');
+    } catch (e: any) {
+      setSuggestError(e?.message || 'Could not suggest keywords.');
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
   const handleKeywordChange = (index: number, value: string) => {
     const newKeywords = [...data.keywords];
     newKeywords[index] = value;
@@ -61,15 +99,48 @@ export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, 
 
         {/* Content Input */}
         <div className="space-y-2">
-          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-2">
-            <MessageSquare size={14} /> Content / Summary
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-2">
+              <MessageSquare size={14} /> Content / Summary
+            </label>
+            <button
+              type="button"
+              onClick={handlePaste}
+              className="flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800 px-2 py-1 rounded-md hover:bg-blue-50 transition-colors"
+            >
+              <ClipboardPaste size={14} /> Paste
+            </button>
+          </div>
+
+          {data.contentStatus === 'unavailable' && !hasContent && (
+            <div className="flex gap-2 bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-md p-3">
+              <Info size={16} className="shrink-0 mt-0.5" />
+              <span>
+                Couldn't read this post automatically ({data.platform !== 'Unknown' ? data.platform : 'this site'} blocks it).
+                Open the post, copy its text, then tap <strong>Paste</strong>.
+              </span>
+            </div>
+          )}
+          {data.contentStatus === 'partial' && (
+            <div className="flex gap-2 bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-md p-3">
+              <Info size={16} className="shrink-0 mt-0.5" />
+              <span>
+                This may be only the start of the post. To save the full text, copy it from the post and tap <strong>Paste</strong>.
+              </span>
+            </div>
+          )}
+
           <textarea
+            ref={contentRef}
             value={data.content}
             onChange={(e) => onUpdate({ ...data, content: e.target.value })}
+            placeholder="Paste the post text here"
             rows={4}
-            className="w-full p-3 bg-gray-50 border border-gray-200 rounded-md text-gray-700 leading-relaxed focus:outline-none focus:border-blue-500 transition-colors resize-y"
+            className={`w-full p-3 bg-gray-50 border rounded-md text-gray-700 leading-relaxed focus:outline-none focus:border-blue-500 transition-colors resize-y ${
+              data.contentStatus === 'unavailable' && !hasContent ? 'border-amber-300' : 'border-gray-200'
+            }`}
           />
+          {pasteHint && <p className="text-xs text-gray-500">{pasteHint}</p>}
         </div>
 
         {/* Keywords Input */}
@@ -95,6 +166,17 @@ export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, 
                 </button>
               </div>
             ))}
+            {hasContent && data.keywords.length === 0 && (
+              <button
+                type="button"
+                onClick={handleSuggest}
+                disabled={suggesting}
+                className="px-3 py-1.5 rounded-full text-sm font-medium border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-all flex items-center gap-1 disabled:opacity-60"
+              >
+                {suggesting ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                Suggest keywords
+              </button>
+            )}
             <button
               onClick={addKeyword}
               className="px-3 py-1.5 rounded-full text-sm font-medium border border-dashed border-gray-300 text-gray-400 hover:text-indigo-600 hover:border-indigo-300 transition-all flex items-center gap-1"
@@ -102,6 +184,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, 
               + Add
             </button>
           </div>
+          {suggestError && <p className="text-xs text-red-600">{suggestError}</p>}
         </div>
       </div>
 
@@ -117,7 +200,8 @@ export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, 
         
         <button
           onClick={onSave}
-          disabled={saveStatus === SaveStatus.SAVING || saveStatus === SaveStatus.SUCCESS}
+          disabled={!hasContent || saveStatus === SaveStatus.SAVING || saveStatus === SaveStatus.SUCCESS}
+          title={hasContent ? undefined : 'Add the post text first'}
           className={`flex items-center gap-2 px-6 py-2.5 rounded-lg font-bold text-white shadow-md transition-all transform hover:-translate-y-0.5 disabled:opacity-70 disabled:cursor-not-allowed disabled:transform-none ${
             saveStatus === SaveStatus.SUCCESS ? 'bg-green-500' : 
             saveStatus === SaveStatus.ERROR ? 'bg-red-500' :
