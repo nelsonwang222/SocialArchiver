@@ -105,25 +105,30 @@ const extractKeywords = async (ai: GoogleGenAI, text: string): Promise<string[]>
   }
 };
 
-export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
-  const apiKey = process.env.API_KEY;
-  if (!apiKey) {
-    throw new Error("Gemini API Key is missing. Please configure it in the project settings or .env file.");
-  }
+const JSON_INSTRUCTIONS = `Return the result in strictly valid JSON format. Do not use Markdown code blocks. The JSON should follow this structure:
+    {
+      "platform": "string",
+      "content": "string",
+      "keywords": ["string"]
+    }`;
 
-  const ai = new GoogleGenAI({ apiKey });
+// Non-X links (Threads, Instagram, Facebook, LinkedIn, ...).
+const buildGenericPrompt = (url: string): string => `Read this social media post: ${url}
 
-  const tweetText = await fetchTweetText(url);
-  if (tweetText) {
-    return {
-      platform: "X (formerly Twitter)",
-      content: tweetText,
-      keywords: await extractKeywords(ai, tweetText),
-      originalLink: url,
-    };
-  }
+TASK:
+1. Open the URL directly with the URL context tool. Short/share links (e.g. threads.com/share/...) redirect to the real post; follow them.
+2. Identify the platform and the post author.
+3. Extract the post's text EXACTLY as written, in its original language. Do not translate or summarise it. If the post quotes or replies to another post, include that text too, labelled.
+4. If the page itself can't be read, search the web for the post (author handle plus post ID or URL) and use text from results that clearly refer to this exact post.
+5. Only if nothing reliable is found, set content to "Content unavailable". Never invent text.
 
-  try {
+Format content as "@author: post text".
+Also give 3-7 relevant keywords or hashtags.
+
+${JSON_INSTRUCTIONS}`;
+
+// X/Twitter fallback when FxTwitter fails: search by post ID.
+const buildTweetSearchPrompt = (url: string): string => {
     const expectedId = url.match(/\d{15,}/)?.[0];
     const userHandle = url.split('/')[3] || 'unknown';
 
@@ -135,7 +140,7 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
     const wayback = `web.archive.org/web/*/twitter.com/${userHandle}/status/${expectedId}`;
     const archiveIs = `archive.is/twitter.com/${userHandle}/status/${expectedId}`;
 
-    const prompt = `Analyze the following social media link: ${url}.
+    return `Analyze the following social media link: ${url}.
     
     TARGET ID: ${expectedId}
     TARGET USER: ${userHandle}
@@ -156,12 +161,30 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
     
     If you find the content, output it. If absolutely nothing matches the ID, return "Content unavailable".
     
-    Return the result in strictly valid JSON format. Do not use Markdown code blocks. The JSON should follow this structure:
-    {
-      "platform": "string",
-      "content": "string",
-      "keywords": ["string"]
-    }`;
+    ${JSON_INSTRUCTIONS}`;
+};
+
+
+export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
+  const apiKey = process.env.API_KEY;
+  if (!apiKey) {
+    throw new Error("Gemini API Key is missing. Please configure it in the project settings or .env file.");
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  const tweetText = await fetchTweetText(url);
+  if (tweetText) {
+    return {
+      platform: "X (formerly Twitter)",
+      content: tweetText,
+      keywords: await extractKeywords(ai, tweetText),
+      originalLink: url,
+    };
+  }
+
+  try {
+    const prompt = TWEET_URL.test(url) ? buildTweetSearchPrompt(url) : buildGenericPrompt(url);
 
     const model = await resolveModel(ai);
     console.log(`DEBUG: Using Gemini API via @google/genai. Model: ${model}`);
@@ -169,7 +192,9 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
       model,
       contents: prompt,
       config: {
-        tools: [{ googleSearch: {} }],
+        // urlContext lets Google's servers open the page itself (works for sites that
+        // block browser/CORS access, e.g. Threads); googleSearch is the backup.
+        tools: [{ urlContext: {} }, { googleSearch: {} }],
       },
     });
 
