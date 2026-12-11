@@ -1,5 +1,7 @@
 export interface AnalyzedPost {
   platform: string;
+  /** Post author, e.g. "@handle" or a page/display name. */
+  user: string;
   content: string;
   keywords: string[];
   originalLink: string;

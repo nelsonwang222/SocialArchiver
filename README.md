@@ -14,7 +14,7 @@ Paste a link to a social media post, get its text and keywords, and save it as a
    - **X / Twitter links** (`x.com`, `twitter.com`, `fxtwitter.com`, `vxtwitter.com`, `fixupx.com`): the text is fetched directly from the free [FxTwitter API](https://github.com/FixTweet/FxTwitter), including any quoted post.
    - **Other platforms**, or if FxTwitter fails: Gemini uses Google Search to find the post. Posts that aren't indexed may show "Content unavailable".
 2. **Keywords**: Gemini suggests 3–7 keywords or hashtags.
-3. **Save**: the result is sent to your Google Apps Script web app, which adds a row to your sheet: *Date, Platform, Content, Link, Keywords*.
+3. **Save**: the result is sent to your Google Apps Script web app, which adds a row to your sheet: *Time, Platform, User, Link, Content, Keywords*.
 
 The Gemini model is chosen automatically at runtime: the newest stable `gemini-X.Y-flash` available to your key. To pin a specific model, set `GEMINI_MODEL` at build time.
 

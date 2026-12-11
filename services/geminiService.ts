@@ -65,7 +65,7 @@ const resolveModel = async (ai: GoogleGenAI): Promise<string> => {
 // text directly and allows browser (CORS) requests.
 const TWEET_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\/([^/?#]+)\/status(?:es)?\/(\d+)/i;
 
-const fetchTweetText = async (url: string): Promise<string | null> => {
+const fetchTweet = async (url: string): Promise<{ user: string; text: string } | null> => {
   const match = url.match(TWEET_URL);
   if (!match) return null;
   const [, user, id] = match;
@@ -75,11 +75,11 @@ const fetchTweetText = async (url: string): Promise<string | null> => {
     const data = await res.json();
     const tweet = data?.tweet;
     if (!tweet?.text) return null;
-    let text = `@${tweet.author?.screen_name ?? user}: ${tweet.text}`;
+    let text = tweet.text;
     if (tweet.quote?.text) {
       text += `\n\nQuoting @${tweet.quote.author?.screen_name ?? "unknown"}: ${tweet.quote.text}`;
     }
-    return text;
+    return { user: `@${tweet.author?.screen_name ?? user}`, text };
   } catch (e) {
     console.warn("FxTwitter fetch failed, falling back to Gemini search:", e);
     return null;
@@ -108,6 +108,7 @@ const extractKeywords = async (ai: GoogleGenAI, text: string): Promise<string[]>
 const JSON_INSTRUCTIONS = `Return the result in strictly valid JSON format. Do not use Markdown code blocks. The JSON should follow this structure:
     {
       "platform": "string",
+      "user": "string (the post author's @handle, or page/display name if there is no handle; empty string if unknown)",
       "content": "string",
       "keywords": ["string"]
     }`;
@@ -122,7 +123,7 @@ TASK:
 4. If the page itself can't be read, search the web for the post (author handle plus post ID or URL) and use text from results that clearly refer to this exact post.
 5. Only if nothing reliable is found, set content to "Content unavailable". Never invent text.
 
-Format content as "@author: post text".
+Put the author in "user" and only the post text in "content".
 Also give 3-7 relevant keywords or hashtags.
 
 ${JSON_INSTRUCTIONS}`;
@@ -177,6 +178,17 @@ const PLATFORMS: [RegExp, string][] = [
   [/(^|\.)bsky\.app$/, "Bluesky"],
 ];
 
+// Best-effort author from the URL itself (share links don't contain one).
+const userFromUrl = (url: string): string => {
+  const tweet = url.match(TWEET_URL);
+  if (tweet) return `@${tweet[1]}`;
+  const threads = url.match(/threads\.(?:com|net)\/(@[^/?#]+)/i);
+  if (threads) return threads[1];
+  const fb = url.match(/facebook\.com\/(?!share\/|permalink|story|photo|watch|groups\/)([^/?#]+)\/posts\//i);
+  if (fb) return fb[1];
+  return "";
+};
+
 const platformFromUrl = (url: string): string => {
   try {
     const host = new URL(url).hostname.toLowerCase();
@@ -190,6 +202,8 @@ const platformFromUrl = (url: string): string => {
 const finalize = (post: AnalyzedPost): AnalyzedPost => {
   const content = post.content.trim();
   const platform = !post.platform || post.platform === "Unknown" ? platformFromUrl(post.originalLink) : post.platform;
+  const user = post.user?.trim() || userFromUrl(post.originalLink);
+  post = { ...post, user };
   if (!content || /^(content unavailable|could not extract content)\.?$/i.test(content)) {
     return { ...post, platform, content: "", contentStatus: "unavailable" };
   }
@@ -214,12 +228,13 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
 
   const ai = new GoogleGenAI({ apiKey });
 
-  const tweetText = await fetchTweetText(url);
-  if (tweetText) {
+  const tweet = await fetchTweet(url);
+  if (tweet) {
     return {
       platform: "X (formerly Twitter)",
-      content: tweetText,
-      keywords: await extractKeywords(ai, tweetText),
+      user: tweet.user,
+      content: tweet.text,
+      keywords: await extractKeywords(ai, tweet.text),
       originalLink: url,
       contentStatus: "ok",
     };
@@ -256,6 +271,7 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
         const data = JSON.parse(jsonString);
         return finalize({
           platform: data.platform || "Unknown",
+          user: typeof data.user === "string" ? data.user : "",
           content: String(data.content || ""),
           keywords: Array.isArray(data.keywords) ? data.keywords.map(String) : [],
           originalLink: url,
@@ -268,6 +284,7 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
     // Fallback: Use raw text if JSON extraction fails or regex finds nothing
     return finalize({
       platform: "Unknown",
+      user: "",
       content: text, // Return the raw text so user sees what Gemini said
       keywords: [],
       originalLink: url,

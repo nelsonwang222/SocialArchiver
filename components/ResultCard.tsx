@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { AnalyzedPost, SaveStatus } from '../types';
-import { ExternalLink, Hash, MessageSquare, Monitor, Loader2, CheckCircle, AlertCircle, ClipboardPaste, Info, Sparkles } from 'lucide-react';
+import { AtSign, ExternalLink, Hash, MessageSquare, Monitor, Loader2, CheckCircle, AlertCircle, ClipboardPaste, Info, Sparkles } from 'lucide-react';
 import { suggestKeywords } from '../services/geminiService';
 
 interface ResultCardProps {
@@ -93,6 +93,20 @@ export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, 
             type="text"
             value={data.platform}
             onChange={(e) => onUpdate({ ...data, platform: e.target.value })}
+            className="w-full p-2 bg-gray-50 border border-gray-200 rounded-md text-gray-800 font-medium focus:outline-none focus:border-blue-500 transition-colors"
+          />
+        </div>
+
+        {/* User Input */}
+        <div className="space-y-2">
+          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-2">
+            <AtSign size={14} /> User
+          </label>
+          <input
+            type="text"
+            value={data.user}
+            onChange={(e) => onUpdate({ ...data, user: e.target.value })}
+            placeholder="@handle or page name"
             className="w-full p-2 bg-gray-50 border border-gray-200 rounded-md text-gray-800 font-medium focus:outline-none focus:border-blue-500 transition-colors"
           />
         </div>
