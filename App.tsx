@@ -14,6 +14,7 @@ const App: React.FC = () => {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>(SaveStatus.IDLE);
   const [result, setResult] = useState<AnalyzedPost | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   // Load script URL from local storage on mount
   useEffect(() => {
@@ -58,6 +59,7 @@ const App: React.FC = () => {
     }
 
     setSaveStatus(SaveStatus.SAVING);
+    setSaveError('');
     try {
       await saveToSheet(result, scriptUrl);
       setSaveStatus(SaveStatus.SUCCESS);
@@ -68,7 +70,9 @@ const App: React.FC = () => {
         setAnalysisStatus(AnalysisStatus.IDLE);
         setSaveStatus(SaveStatus.IDLE);
       }, 2000);
-    } catch (err) {
+    } catch (err: any) {
+      console.error("Sheet save error:", err);
+      setSaveError(err?.message || "Failed to save to Google Sheet.");
       setSaveStatus(SaveStatus.ERROR);
     }
   };
@@ -179,6 +183,7 @@ const App: React.FC = () => {
               setAnalysisStatus(AnalysisStatus.IDLE);
             }}
             saveStatus={saveStatus}
+            saveError={saveError}
           />
         )}
       </main>

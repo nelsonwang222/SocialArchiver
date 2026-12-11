@@ -8,9 +8,10 @@ interface ResultCardProps {
   onSave: () => void;
   onDiscard: () => void;
   saveStatus: SaveStatus;
+  saveError?: string;
 }
 
-export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, onDiscard, saveStatus }) => {
+export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, onDiscard, saveStatus, saveError }) => {
   
   const handleKeywordChange = (index: number, value: string) => {
     const newKeywords = [...data.keywords];
@@ -136,7 +137,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({ data, onUpdate, onSave, 
       
       {saveStatus === SaveStatus.ERROR && (
         <div className="bg-red-50 text-red-600 text-xs text-center p-2">
-           Failed to save. Check your Script URL configuration.
+           {saveError || "Failed to save. Check your Script URL configuration."}
         </div>
       )}
     </div>

@@ -9,20 +9,25 @@ interface ConfigModalProps {
 }
 
 const GAS_CODE = `function doPost(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-  var data = JSON.parse(e.postData.contents);
-  
-  // Format: Date, Platform, Content, Link, Keywords
-  sheet.appendRow([
-    new Date(), 
-    data.platform, 
-    data.content, 
-    data.originalLink, 
-    data.keywords.join(", ")
-  ]);
-  
-  return ContentService.createTextOutput(JSON.stringify({"result":"success"}))
-    .setMimeType(ContentService.MimeType.JSON);
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    var data = JSON.parse(e.postData.contents);
+
+    // Format: Date, Platform, Content, Link, Keywords
+    sheet.appendRow([
+      new Date(),
+      data.platform,
+      data.content,
+      data.originalLink,
+      (data.keywords || []).join(", ")
+    ]);
+
+    return ContentService.createTextOutput(JSON.stringify({ result: "success" }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ result: "error", message: String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 }`;
 
 export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, savedUrl, onSave }) => {
@@ -86,7 +91,8 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({ isOpen, onClose, saved
                   <li>Select type: <strong>Web app</strong>.</li>
                   <li>Set <em>Execute as</em> to <strong>Me</strong>.</li>
                   <li>Set <em>Who has access</em> to <strong>Anyone</strong> (Important!).</li>
-                  <li>Click <strong>Deploy</strong> and copy the <strong>Web App URL</strong>.</li>
+                  <li>Click <strong>Deploy</strong> and copy the <strong>Web App URL</strong> (it ends in <code>/exec</code>).</li>
+                  <li>If you change the code later, use <strong>Deploy &gt; Manage deployments &gt; Edit &gt; New version</strong>, or the old code keeps running.</li>
                   <li>Paste that URL into the field above.</li>
                 </ol>
                 
