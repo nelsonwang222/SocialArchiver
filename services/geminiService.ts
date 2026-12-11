@@ -21,6 +21,44 @@ const responseSchema: Schema = {
   required: ["platform", "content", "keywords"],
 };
 
+// Google retires/renames model IDs regularly, so hardcoding one keeps breaking
+// (gemini-2.0-flash-exp -> 2.0-flash -> 3-flash -> 3.1-flash all 404'd eventually).
+// Instead, ask the API which models this key can use and pick the newest stable Flash.
+// Set GEMINI_MODEL at build time to pin a specific model.
+const FALLBACK_MODEL = "gemini-flash-latest";
+let cachedModel: string | null = null;
+
+const versionOf = (name: string): number => {
+  const m = name.match(/gemini-(\d+(?:\.\d+)?)-/);
+  return m ? parseFloat(m[1]) : 0;
+};
+
+const resolveModel = async (ai: GoogleGenAI): Promise<string> => {
+  const pinned = process.env.GEMINI_MODEL;
+  if (pinned) return pinned;
+  if (cachedModel) return cachedModel;
+
+  try {
+    const names: string[] = [];
+    const pager = await ai.models.list({ config: { pageSize: 100, queryBase: true } });
+    for await (const model of pager) {
+      const actions = model.supportedActions ?? [];
+      if (model.name && actions.includes("generateContent")) {
+        names.push(model.name.replace(/^models\//, ""));
+      }
+    }
+    const byNewest = (a: string, b: string) => versionOf(b) - versionOf(a);
+    // Prefer stable "gemini-X.Y-flash"; fall back to "-flash-preview" variants.
+    const stable = names.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort(byNewest);
+    const preview = names.filter((n) => /^gemini-\d+(\.\d+)?-flash-preview$/.test(n)).sort(byNewest);
+    cachedModel = stable[0] ?? preview[0] ?? FALLBACK_MODEL;
+  } catch (e) {
+    console.warn("Could not list Gemini models, using fallback:", e);
+    cachedModel = FALLBACK_MODEL;
+  }
+  return cachedModel;
+};
+
 export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
   const apiKey = process.env.API_KEY;
   if (!apiKey) {
@@ -69,9 +107,10 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
       "keywords": ["string"]
     }`;
 
-    console.log("DEBUG: Using Gemini API via @google/genai. Model: gemini-3.1-flash");
+    const model = await resolveModel(ai);
+    console.log(`DEBUG: Using Gemini API via @google/genai. Model: ${model}`);
     const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash",
+      model,
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
