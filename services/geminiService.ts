@@ -59,6 +59,52 @@ const resolveModel = async (ai: GoogleGenAI): Promise<string> => {
   return cachedModel;
 };
 
+// --- Direct fetch for X / Twitter posts -------------------------------------
+// Google Search rarely indexes individual posts, so searching for the post ID
+// often ends in "Content unavailable". FxTwitter's public API returns the post
+// text directly and allows browser (CORS) requests.
+const TWEET_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\/([^/?#]+)\/status(?:es)?\/(\d+)/i;
+
+const fetchTweetText = async (url: string): Promise<string | null> => {
+  const match = url.match(TWEET_URL);
+  if (!match) return null;
+  const [, user, id] = match;
+  try {
+    const res = await fetch(`https://api.fxtwitter.com/${user}/status/${id}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const tweet = data?.tweet;
+    if (!tweet?.text) return null;
+    let text = `@${tweet.author?.screen_name ?? user}: ${tweet.text}`;
+    if (tweet.quote?.text) {
+      text += `\n\nQuoting @${tweet.quote.author?.screen_name ?? "unknown"}: ${tweet.quote.text}`;
+    }
+    return text;
+  } catch (e) {
+    console.warn("FxTwitter fetch failed, falling back to Gemini search:", e);
+    return null;
+  }
+};
+
+const extractKeywords = async (ai: GoogleGenAI, text: string): Promise<string[]> => {
+  try {
+    const response = await ai.models.generateContent({
+      model: await resolveModel(ai),
+      contents: `List 3-7 relevant keywords or hashtags for this social media post. Return only a JSON array of strings.\n\n${text}`,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: { type: Type.ARRAY, items: { type: Type.STRING } },
+      },
+    });
+    const parsed = JSON.parse(response.text ?? "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch (e) {
+    // Keywords are nice-to-have; still return the post text if this fails.
+    console.warn("Keyword extraction failed:", e);
+    return [];
+  }
+};
+
 export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
   const apiKey = process.env.API_KEY;
   if (!apiKey) {
@@ -66,6 +112,16 @@ export const analyzeLink = async (url: string): Promise<AnalyzedPost> => {
   }
 
   const ai = new GoogleGenAI({ apiKey });
+
+  const tweetText = await fetchTweetText(url);
+  if (tweetText) {
+    return {
+      platform: "X (formerly Twitter)",
+      content: tweetText,
+      keywords: await extractKeywords(ai, tweetText),
+      originalLink: url,
+    };
+  }
 
   try {
     const expectedId = url.match(/\d{15,}/)?.[0];
